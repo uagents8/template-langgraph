@@ -2,3 +2,9 @@
 -r requirements.txt
 pytest==9.2.0
 ruff==0.17.5
+# tests/test_gateway_mode.py only: lets CI construct a real ChatOpenAI/ChatAnthropic client
+# (never invoke() it - no network call) to check the Mind/AGENTGATEWAY_BASE_URL wiring. Neither
+# package is in requirements.txt - the platform's build still doesn't install them; a customer
+# who wants a real model still adds the matching one themselves (see README.md).
+langchain-openai==1.1.3
+langchain-anthropic==0.3.21

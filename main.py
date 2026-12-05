@@ -7,10 +7,19 @@ installed by default (see requirements.txt), both are imported lazily inside res
   GET  /      health - the platform only checks that the port accepts connections
   POST /chat  {"message": "..."} -> {"message", "reply", "mode"}
 
-Provider: set LLM_PROVIDER to "openai" (default) or "anthropic", and the matching
-OPENAI_API_KEY / ANTHROPIC_API_KEY under Environment Variables with Sensitive on. With no key
-set the template still starts and answers - see NO_KEY_MESSAGE below, a deliberately better
-first impression than refusing to boot.
+Provider: set LLM_PROVIDER to "openai" (default) or "anthropic". Two ways to get a real model
+for that provider, checked in this order (AGENTGATEWAY_BASE_URL first - a platform-injected env
+var a directly-set key can never accidentally override):
+  "gateway" - the workspace connected this provider through Mind (Settings -> Mind -> "Route to
+              an AI model"). AGENTGATEWAY_BASE_URL is then set automatically; no key of any kind
+              is read from this agent in this mode - the platform's own gateway holds and
+              injects the real one.
+  "model"   - the matching OPENAI_API_KEY / ANTHROPIC_API_KEY was set directly on this agent,
+              no Mind connection involved.
+Either way, the matching `langchain-openai`/`langchain-anthropic` package still has to be added
+to requirements.txt yourself (see "Use a real model" in README.md) - Mind supplies the
+credential, not the library. With neither configured, the template still starts and answers -
+see NO_KEY_MESSAGE below, a deliberately better first impression than refusing to boot.
 
 Make it yours: replace the body of respond().
 """
@@ -37,7 +46,7 @@ NO_KEY_MESSAGE = (
 class State(TypedDict):
     message: str
     reply: str
-    mode: str  # "tool", "stub" or "model"
+    mode: str  # "tool", "stub", "model" or "gateway"
 
 
 # --- calculate: a tool node, no model involved -------------------------------
@@ -84,31 +93,73 @@ def calculate(state: State) -> dict:
 # --- respond: where the language model goes ----------------------------------
 
 
+# AGENTGATEWAY_BASE_URL - set by the platform, never by you, whenever this workspace has
+# connected this provider through Mind (Settings -> Mind -> "Route to an AI model").
+# "/providers/<provider>" is the fixed path that provider's own HTTPRoute listens on - same
+# convention for every workspace, not something you configure here. No API key of any kind is
+# sent from this agent in gateway mode: the platform's own gateway holds the real one and
+# injects it server-side, so `api_key` below is a required-but-unused placeholder for the
+# LangChain client's own constructor, never a credential.
+_GATEWAY_PLACEHOLDER_KEY = "unused-gateway-injects-the-real-key"
+
+
+def _openai_model(gateway_url: str | None):
+    """Builds the ChatOpenAI client - split out from _respond_with_openai so a test can inspect
+    it (its own base_url) without making a real network call via .invoke()."""
+    from langchain_openai import ChatOpenAI  # not in requirements.txt by default
+
+    model_name = os.environ.get("MODEL_NAME", "gpt-4o-mini")
+    if gateway_url:
+        return ChatOpenAI(
+            model=model_name, base_url=f"{gateway_url}/providers/openai", api_key=_GATEWAY_PLACEHOLDER_KEY
+        )
+    return ChatOpenAI(model=model_name)
+
+
+def _anthropic_model(gateway_url: str | None):
+    """Same split as _openai_model, for ChatAnthropic."""
+    from langchain_anthropic import ChatAnthropic  # not in requirements.txt by default
+
+    model_name = os.environ.get("MODEL_NAME", "claude-3-5-haiku-latest")
+    if gateway_url:
+        return ChatAnthropic(
+            model=model_name, base_url=f"{gateway_url}/providers/anthropic", api_key=_GATEWAY_PLACEHOLDER_KEY
+        )
+    return ChatAnthropic(model=model_name)
+
+
 def _respond_with_openai(message: str) -> dict:
+    gateway_url = os.environ.get("AGENTGATEWAY_BASE_URL")
     key = os.environ.get("OPENAI_API_KEY")
-    if not key:
+    if not gateway_url and not key:
         return {"reply": NO_KEY_MESSAGE, "mode": "stub"}
     try:
-        from langchain_openai import ChatOpenAI  # not in requirements.txt by default
+        model = _openai_model(gateway_url)
     except ImportError:
-        return {"reply": "OPENAI_API_KEY is set but langchain-openai is not in requirements.txt.", "mode": "stub"}
-    reply = ChatOpenAI(model=os.environ.get("MODEL_NAME", "gpt-4o-mini")).invoke(message)
-    return {"reply": str(reply.content), "mode": "model"}
+        return {
+            "reply": "langchain-openai is not in requirements.txt - add it to use a real model (direct key or Mind).",
+            "mode": "stub",
+        }
+    reply = model.invoke(message)
+    return {"reply": str(reply.content), "mode": "gateway" if gateway_url else "model"}
 
 
 def _respond_with_anthropic(message: str) -> dict:
+    gateway_url = os.environ.get("AGENTGATEWAY_BASE_URL")
     key = os.environ.get("ANTHROPIC_API_KEY")
-    if not key:
+    if not gateway_url and not key:
         return {"reply": NO_KEY_MESSAGE, "mode": "stub"}
     try:
-        from langchain_anthropic import ChatAnthropic  # not in requirements.txt by default
+        model = _anthropic_model(gateway_url)
     except ImportError:
         return {
-            "reply": "ANTHROPIC_API_KEY is set but langchain-anthropic is not in requirements.txt.",
+            "reply": (
+                "langchain-anthropic is not in requirements.txt - add it to use a real model (direct key or Mind)."
+            ),
             "mode": "stub",
         }
-    reply = ChatAnthropic(model=os.environ.get("MODEL_NAME", "claude-3-5-haiku-latest")).invoke(message)
-    return {"reply": str(reply.content), "mode": "model"}
+    reply = model.invoke(message)
+    return {"reply": str(reply.content), "mode": "gateway" if gateway_url else "model"}
 
 
 def respond(state: State) -> dict:

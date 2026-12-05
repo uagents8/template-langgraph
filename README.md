@@ -92,13 +92,28 @@ machine.
 
 ## Use a real model
 
+Either way below, you still add the matching provider library yourself first:
+
 1. Add `langchain-openai` (or `langchain-anthropic`) to `requirements.in`, resolve
    `requirements.txt` again (command in its header) and keep every pin.
-2. Set the matching key under **Environment Variables**, **Sensitive** on.
-3. Redeploy. A changed variable is only picked up on the next deploy.
 
-`respond()` then calls the model and answers with `mode: "model"`. Neither provider library is
-exercised by the smoke tests (they cover the offline, no-key path only).
+Then pick one:
+
+**Through Mind (no key to manage here at all).** In your uAgents8 workspace, go to
+**Mind -> Route to an AI model**, pick the same provider as `LLM_PROVIDER` and a model, and
+paste your key there once. The platform sets `AGENTGATEWAY_BASE_URL` on every agent in that
+workspace automatically; this template detects it and routes through the platform's own
+gateway, which holds and injects your key - this agent never sees or sends it. `respond()`
+answers with `mode: "gateway"`.
+
+**Directly on this agent.** Set the matching `OPENAI_API_KEY` / `ANTHROPIC_API_KEY` under
+**Environment Variables**, **Sensitive** on, then redeploy - a changed variable is only picked
+up on the next deploy. `respond()` answers with `mode: "model"` - only if
+`AGENTGATEWAY_BASE_URL` isn't set, which always takes priority (see `main.py`).
+
+Neither real mode is exercised by the smoke tests (they cover the offline, no-key, no-gateway
+path only) - `tests/test_gateway_mode.py` covers the gateway wiring itself without a real
+network call.
 
 ## About this repository
 

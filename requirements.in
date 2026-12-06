@@ -1,4 +1,4 @@
 pip==26.3
 fastapi==0.165.0
 uvicorn==0.55.0
-langgraph==1.2.24
+langgraph==1.2.25

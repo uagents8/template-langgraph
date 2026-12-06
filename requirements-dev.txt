@@ -7,4 +7,4 @@ ruff==0.17.5
 # package is in requirements.txt - the platform's build still doesn't install them; a customer
 # who wants a real model still adds the matching one themselves (see README.md).
 langchain-openai==1.1.3
-langchain-anthropic==0.3.21
+langchain-anthropic==1.7.13

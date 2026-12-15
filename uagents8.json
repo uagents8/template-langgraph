@@ -3,12 +3,14 @@
   "slug": "langgraph",
   "name": "LangGraph starter",
   "framework": "LangGraph",
-  "description": "A LangGraph graph with a calculator tool and a model node, behind FastAPI.",
+  "description": "A chat agent that decides how to answer each message: arithmetic goes to its built-in calculator tool, everything else to a language model.",
+  "api_key_requirement": "optional",
+  "api_key_note": "Works without a key: ask it \"what is 2+3*4?\" and the calculator answers. Add an OpenAI or Anthropic API key for model answers.",
   "language": "python",
   "entrypoint": "main.py",
   "recommended_size": "T",
-  "measured_peak_memory_mb": 80,
-  "measured_on": "2026-10-28",
+  "measured_peak_memory_mb": 140,
+  "measured_on": "2026-12-15",
   "providers": ["openai", "anthropic"],
   "env_vars": [
     {
@@ -40,7 +42,7 @@
       "label": "Model name",
       "required": false,
       "secret": false,
-      "help_text": "Optional override, e.g. gpt-4o-mini (OpenAI, default) or claude-3-5-haiku-latest (Anthropic, default)."
+      "help_text": "Optional override, e.g. gpt-4o-mini (OpenAI, default) or claude-haiku-5-5 (Anthropic, default)."
     }
   ],
   "sample_request": {

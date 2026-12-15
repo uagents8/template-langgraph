@@ -79,10 +79,10 @@ Checks: `pip install -r requirements-dev.txt && ruff check . && pytest`.
 
 1. Press **+ Deploy Agent**.
 2. **Details**: give it a name.
-3. **Source**: pick **Templates**, then **LangGraph starter** - or, by hand, either **GitHub**
+3. **Source**: under **Start with a template**, pick **LangGraph starter** - or, by hand, either **GitHub**
    (this repository, branch `main`) or **Code Archive**: from this folder run
    `zip template-langgraph.zip main.py requirements.txt` and upload the file.
-4. **Configure**: picking **Templates** already sets **Execution mode** **Continuous Service**
+4. **Configure**: picking the template already sets **Execution mode** **Continuous Service**
    and resource size **T** (256 MB - see `uagents8.json`'s `recommended_size`) for you; pick
    your provider and paste its key if you have one.
 5. **Confirm**, then **Deploy agent**.
@@ -92,12 +92,9 @@ machine.
 
 ## Use a real model
 
-Either way below, you still add the matching provider library yourself first:
-
-1. Add `langchain-openai` (or `langchain-anthropic`) to `requirements.in`, resolve
-   `requirements.txt` again (command in its header) and keep every pin.
-
-Then pick one:
+Both provider libraries (`langchain-openai`, `langchain-anthropic`) are already in
+`requirements.txt` - nothing to add. They are imported only when a model is actually called, so
+an agent with no key keeps its small footprint. Pick one:
 
 **Through Mind (no key to manage here at all).** In your uAgents8 workspace, go to
 **Mind -> Route to an AI model**, pick the same provider as `LLM_PROVIDER` and a model, and
@@ -111,9 +108,13 @@ answers with `mode: "gateway"`.
 up on the next deploy. `respond()` answers with `mode: "model"` - only if
 `AGENTGATEWAY_BASE_URL` isn't set, which always takes priority (see `main.py`).
 
+If the model call fails - a wrong or expired key, an unknown `MODEL_NAME`, a rate limit -
+`POST /chat` still answers, with `mode: "error"` and a short reply naming the kind of error; the
+full error is in the agent's logs.
+
 Neither real mode is exercised by the smoke tests (they cover the offline, no-key, no-gateway
 path only) - `tests/test_gateway_mode.py` covers the gateway wiring itself without a real
-network call.
+network call, and `tests/test_model_errors.py` the failed-call answer.
 
 ## About this repository
 

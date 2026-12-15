@@ -4,10 +4,9 @@ at the construction layer (_openai_model/_anthropic_model), the same split _resp
 _respond_with_anthropic use so a test can inspect the client without making a real network call
 (ChatOpenAI/ChatAnthropic don't connect until invoke()).
 
-langchain-openai/langchain-anthropic are dev-only dependencies here (requirements-dev.txt) -
-requirements.txt, what the platform actually deploys, still doesn't install either by default;
-a customer who wants a real model, gateway or direct, still has to add the matching one
-themselves (see README.md's "Use a real model")."""
+langchain-openai/langchain-anthropic ship in requirements.txt (what the platform deploys), so a
+key or a Mind connection gives real model answers with no code change - see README.md's "Use a
+real model"."""
 
 from main import _anthropic_model, _openai_model
 

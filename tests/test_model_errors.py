@@ -2,8 +2,11 @@
 ship in requirements.txt), and a failed model call is answered, not raised - before, a wrong key
 turned every non-arithmetic message into a bare 500.
 
+Also: the reply is the model's text only (a model that thinks first answers with a list of
+blocks), and the default Anthropic model is a current one.
+
 No network: the model client is swapped for one whose invoke() raises, the way a real
-authentication error or timeout would."""
+authentication error or timeout would, or answers with a fixed message."""
 
 from pathlib import Path
 
@@ -63,3 +66,39 @@ def test_arithmetic_still_needs_no_model_even_with_a_failing_key(monkeypatch):
         "reply": "2+3*4 = 14",
         "mode": "tool",
     }
+
+
+class _ThinkingModel:
+    """Answers the way a model that thinks first does: a thinking block, then the text."""
+
+    def invoke(self, message):
+        from langchain_core.messages import AIMessage
+
+        return AIMessage(
+            content=[
+                {"type": "thinking", "thinking": "", "signature": "c2ln"},
+                {"type": "text", "text": "Hello! I'm a LangGraph starter agent."},
+            ]
+        )
+
+
+def test_a_thinking_models_reply_is_only_its_text(monkeypatch):
+    # str(reply.content) printed the whole block list, thinking block included.
+    monkeypatch.delenv("AGENTGATEWAY_BASE_URL", raising=False)
+    monkeypatch.setenv("LLM_PROVIDER", "anthropic")
+    monkeypatch.setenv("ANTHROPIC_API_KEY", "sk-ant-test")
+    monkeypatch.setattr(main, "_anthropic_model", lambda gateway_url: _ThinkingModel())
+
+    body = client.post("/chat", json={"message": "who are you?"}).json()
+
+    assert body == {"message": "who are you?", "reply": "Hello! I'm a LangGraph starter agent.", "mode": "model"}
+
+
+def test_the_default_anthropic_model_is_a_current_one(monkeypatch):
+    # claude-3-5-haiku-latest, the old default, was retired on 2026-02-19: every call with an
+    # Anthropic key and no MODEL_NAME failed with "model not found".
+    monkeypatch.delenv("MODEL_NAME", raising=False)
+    monkeypatch.setenv("ANTHROPIC_API_KEY", "sk-ant-test")
+    model = main._anthropic_model(None)
+    assert model.model == main.DEFAULT_ANTHROPIC_MODEL == "claude-haiku-5-5"
+    assert model.max_tokens == main.ANTHROPIC_MAX_TOKENS

@@ -43,6 +43,13 @@ NO_KEY_MESSAGE = (
     "ANTHROPIC_API_KEY under Environment Variables (Sensitive on), then redeploy."
 )
 
+# The Anthropic model used when MODEL_NAME is unset. A retired model id fails every call, so keep
+# this on a current model (https://platform.claude.com/docs/en/about-claude/models/overview).
+DEFAULT_ANTHROPIC_MODEL = "claude-haiku-5-5"
+# Explicit, so the request stays a short, non-streaming chat reply: left unset, the library asks
+# for the model's full output limit.
+ANTHROPIC_MAX_TOKENS = 16000
+
 MODEL_ERROR_MESSAGE = (
     "The model call failed ({error}). Check the API key (or your Mind connection) and MODEL_NAME "
     "under Environment Variables - a changed variable needs a redeploy - or try again in a moment."
@@ -128,12 +135,15 @@ def _anthropic_model(gateway_url: str | None):
     """Same split as _openai_model, for ChatAnthropic."""
     from langchain_anthropic import ChatAnthropic  # imported here, not at the top: only the model path needs it
 
-    model_name = os.environ.get("MODEL_NAME", "claude-3-5-haiku-latest")
+    model_name = os.environ.get("MODEL_NAME", DEFAULT_ANTHROPIC_MODEL)
     if gateway_url:
         return ChatAnthropic(
-            model=model_name, base_url=f"{gateway_url}/providers/anthropic", api_key=_GATEWAY_PLACEHOLDER_KEY
+            model=model_name,
+            max_tokens=ANTHROPIC_MAX_TOKENS,
+            base_url=f"{gateway_url}/providers/anthropic",
+            api_key=_GATEWAY_PLACEHOLDER_KEY,
         )
-    return ChatAnthropic(model=model_name)
+    return ChatAnthropic(model=model_name, max_tokens=ANTHROPIC_MAX_TOKENS)
 
 
 def _invoke(model, message: str, gateway_url: str | None) -> dict:
@@ -146,7 +156,9 @@ def _invoke(model, message: str, gateway_url: str | None) -> dict:
     except Exception as exc:
         logger.exception("model call failed")
         return {"reply": MODEL_ERROR_MESSAGE.format(error=type(exc).__name__), "mode": "error"}
-    return {"reply": str(reply.content), "mode": "gateway" if gateway_url else "model"}
+    # .text, not .content: a model that thinks first answers with a list of blocks (a thinking
+    # block, then the text); .text is only the text, for every provider.
+    return {"reply": str(reply.text), "mode": "gateway" if gateway_url else "model"}
 
 
 def _respond_with_openai(message: str) -> dict:
@@ -173,9 +185,7 @@ def _respond_with_anthropic(message: str) -> dict:
         model = _anthropic_model(gateway_url)
     except ImportError:
         return {
-            "reply": (
-                "langchain-anthropic is not installed - add it back to requirements.txt to use a real model."
-            ),
+            "reply": "langchain-anthropic is not installed - add it back to requirements.txt to use a real model.",
             "mode": "stub",
         }
     return _invoke(model, message, gateway_url)

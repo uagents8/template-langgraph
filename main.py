@@ -1,8 +1,8 @@
 """A LangGraph agent behind FastAPI - the uAgents8 "LangGraph" template.
 
-Kept close to a small, proven shape - one tool node, one model node, pinned dependencies - so
-the measured footprint stays small: neither `langchain-openai` nor `langchain-anthropic` is
-installed by default (see requirements.txt), both are imported lazily inside respond().
+Kept close to a small, proven shape - one tool node, one model node, pinned dependencies.
+`langchain-openai` and `langchain-anthropic` are installed (requirements.txt) but imported lazily
+inside respond(), so an agent with no key never loads them and its footprint stays small.
 
   GET  /      health - the platform only checks that the port accepts connections
   POST /chat  {"message": "..."} -> {"message", "reply", "mode"}
@@ -16,15 +16,16 @@ var a directly-set key can never accidentally override):
               injects the real one.
   "model"   - the matching OPENAI_API_KEY / ANTHROPIC_API_KEY was set directly on this agent,
               no Mind connection involved.
-Either way, the matching `langchain-openai`/`langchain-anthropic` package still has to be added
-to requirements.txt yourself (see "Use a real model" in README.md) - Mind supplies the
-credential, not the library. With neither configured, the template still starts and answers -
-see NO_KEY_MESSAGE below, a deliberately better first impression than refusing to boot.
+Both libraries ship in requirements.txt, so either way works with no code change. With neither
+configured, the template still starts and answers - see NO_KEY_MESSAGE below, a deliberately
+better first impression than refusing to boot. A failed model call (a wrong key, an unknown
+model name, a rate limit) is answered too, with mode "error" - see _invoke().
 
 Make it yours: replace the body of respond().
 """
 
 import ast
+import logging
 import operator
 import os
 from typing import TypedDict
@@ -42,11 +43,18 @@ NO_KEY_MESSAGE = (
     "ANTHROPIC_API_KEY under Environment Variables (Sensitive on), then redeploy."
 )
 
+MODEL_ERROR_MESSAGE = (
+    "The model call failed ({error}). Check the API key (or your Mind connection) and MODEL_NAME "
+    "under Environment Variables - a changed variable needs a redeploy - or try again in a moment."
+)
+
+logger = logging.getLogger(AGENT_NAME)
+
 
 class State(TypedDict):
     message: str
     reply: str
-    mode: str  # "tool", "stub", "model" or "gateway"
+    mode: str  # "tool", "stub", "model", "gateway" or "error"
 
 
 # --- calculate: a tool node, no model involved -------------------------------
@@ -106,7 +114,7 @@ _GATEWAY_PLACEHOLDER_KEY = "unused-gateway-injects-the-real-key"
 def _openai_model(gateway_url: str | None):
     """Builds the ChatOpenAI client - split out from _respond_with_openai so a test can inspect
     it (its own base_url) without making a real network call via .invoke()."""
-    from langchain_openai import ChatOpenAI  # not in requirements.txt by default
+    from langchain_openai import ChatOpenAI  # imported here, not at the top: only the model path needs it
 
     model_name = os.environ.get("MODEL_NAME", "gpt-4o-mini")
     if gateway_url:
@@ -118,7 +126,7 @@ def _openai_model(gateway_url: str | None):
 
 def _anthropic_model(gateway_url: str | None):
     """Same split as _openai_model, for ChatAnthropic."""
-    from langchain_anthropic import ChatAnthropic  # not in requirements.txt by default
+    from langchain_anthropic import ChatAnthropic  # imported here, not at the top: only the model path needs it
 
     model_name = os.environ.get("MODEL_NAME", "claude-3-5-haiku-latest")
     if gateway_url:
@@ -126,6 +134,19 @@ def _anthropic_model(gateway_url: str | None):
             model=model_name, base_url=f"{gateway_url}/providers/anthropic", api_key=_GATEWAY_PLACEHOLDER_KEY
         )
     return ChatAnthropic(model=model_name)
+
+
+def _invoke(model, message: str, gateway_url: str | None) -> dict:
+    """Calls the model. A provider failure - a wrong or expired key, an unknown MODEL_NAME, a rate
+    limit, a timeout - is answered with mode "error" instead of raised: raised, it turned every
+    non-arithmetic message into a bare 500. The exception itself goes to the agent's logs, never
+    into the reply (its text can name the request or part of the key)."""
+    try:
+        reply = model.invoke(message)
+    except Exception as exc:
+        logger.exception("model call failed")
+        return {"reply": MODEL_ERROR_MESSAGE.format(error=type(exc).__name__), "mode": "error"}
+    return {"reply": str(reply.content), "mode": "gateway" if gateway_url else "model"}
 
 
 def _respond_with_openai(message: str) -> dict:
@@ -137,11 +158,10 @@ def _respond_with_openai(message: str) -> dict:
         model = _openai_model(gateway_url)
     except ImportError:
         return {
-            "reply": "langchain-openai is not in requirements.txt - add it to use a real model (direct key or Mind).",
+            "reply": "langchain-openai is not installed - add it back to requirements.txt to use a real model.",
             "mode": "stub",
         }
-    reply = model.invoke(message)
-    return {"reply": str(reply.content), "mode": "gateway" if gateway_url else "model"}
+    return _invoke(model, message, gateway_url)
 
 
 def _respond_with_anthropic(message: str) -> dict:
@@ -154,12 +174,11 @@ def _respond_with_anthropic(message: str) -> dict:
     except ImportError:
         return {
             "reply": (
-                "langchain-anthropic is not in requirements.txt - add it to use a real model (direct key or Mind)."
+                "langchain-anthropic is not installed - add it back to requirements.txt to use a real model."
             ),
             "mode": "stub",
         }
-    reply = model.invoke(message)
-    return {"reply": str(reply.content), "mode": "gateway" if gateway_url else "model"}
+    return _invoke(model, message, gateway_url)
 
 
 def respond(state: State) -> dict:

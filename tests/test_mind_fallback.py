@@ -69,6 +69,13 @@ def _mind_times_out(httpx_module):
     return handler
 
 
+def _mind_never_answers_the_connection(httpx_module):
+    def handler(request):
+        raise httpx_module.ConnectTimeout("timed out", request=request)
+
+    return handler
+
+
 class _Network:
     """Records which side was called: Mind, or the provider directly with the agent's own key."""
 
@@ -141,12 +148,13 @@ def _ask(monkeypatch, provider, *, mind_url=MIND_URL, mind_var="AGENTGATEWAY_BAS
 
 
 @pytest.mark.parametrize(("provider", "key_var", "httpx_module", "reply"), PROVIDERS)
-@pytest.mark.parametrize("answer", ["no-mind", "route-not-found", "no-backends"])
+@pytest.mark.parametrize("answer", ["no-mind", "no-answer", "route-not-found", "no-backends"])
 def test_without_a_model_in_mind_the_agents_own_key_answers(
     monkeypatch, provider, key_var, httpx_module, reply, answer
 ):
     mind_handler = {
         "no-mind": _mind_not_there(httpx_module),
+        "no-answer": _mind_never_answers_the_connection(httpx_module),
         "route-not-found": _mind_answers(httpx_module, 404, text="route not found"),
         "no-backends": _mind_answers(httpx_module, 500, text="no backends available"),
     }[answer]
@@ -162,12 +170,13 @@ def test_without_a_model_in_mind_the_agents_own_key_answers(
 
 
 @pytest.mark.parametrize(("provider", "key_var", "httpx_module", "reply"), PROVIDERS)
-@pytest.mark.parametrize("answer", ["no-mind", "route-not-found", "no-backends"])
+@pytest.mark.parametrize("answer", ["no-mind", "no-answer", "route-not-found", "no-backends"])
 def test_without_a_model_in_mind_or_a_key_the_add_a_key_reply_comes_back(
     monkeypatch, provider, key_var, httpx_module, reply, answer
 ):
     mind_handler = {
         "no-mind": _mind_not_there(httpx_module),
+        "no-answer": _mind_never_answers_the_connection(httpx_module),
         "route-not-found": _mind_answers(httpx_module, 404, text="route not found"),
         "no-backends": _mind_answers(httpx_module, 500, text="no backends available"),
     }[answer]
@@ -215,7 +224,8 @@ def test_a_providers_own_error_through_mind_is_an_error_not_a_fallback(monkeypat
 
 
 def test_a_timeout_through_mind_is_an_error_not_a_fallback(monkeypatch):
-    # Mind took the connection: the model is there, just slow.
+    # Mind took the connection: the model is there, just slow. (A timeout while connecting is
+    # "no Mind": see the "no-answer" cases above.)
     network = _Network(_mind_times_out(httpx), _mind_answers(httpx, 200, body=OPENAI_REPLY))
     _use_network(monkeypatch, "openai", network)
     monkeypatch.setenv("OPENAI_API_KEY", "sk-own-key")

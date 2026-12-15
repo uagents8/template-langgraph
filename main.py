@@ -174,14 +174,21 @@ _MIND_HAS_NO_MODEL_ANSWERS = {"route not found", "no backends available"}
 
 def _mind_has_no_model(exc: Exception) -> bool:
     """True when a call to Mind never reached a model: Mind is not there (the address does not
-    resolve or refuses the connection) or has no model of this provider connected. A timeout is
-    not one of these: Mind answered the connection, so the model is there and slow."""
-    names = {cls.__name__ for cls in type(exc).__mro__}
+    resolve, refuses the connection or never answers it) or has no model of this provider
+    connected. A timeout after Mind took the connection is not one of these: the model is there,
+    and slow."""
+    chain = []
+    while exc is not None and len(chain) < 10:
+        chain.append(exc)
+        exc = exc.__cause__
+    names = {cls.__name__ for error in chain for cls in type(error).__mro__}
+    if "ConnectTimeout" in names:
+        return True
     if "APITimeoutError" in names:
         return False
     if "APIConnectionError" in names:
         return True
-    body = getattr(exc, "body", None)
+    body = getattr(chain[0], "body", None)
     return isinstance(body, str) and body.strip().lower() in _MIND_HAS_NO_MODEL_ANSWERS
 
 

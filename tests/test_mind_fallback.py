@@ -27,7 +27,7 @@ OPENAI_REPLY = {
     "id": "chatcmpl-1",
     "object": "chat.completion",
     "created": 0,
-    "model": "gpt-4o-mini",
+    "model": "gpt-6-luna",
     "choices": [{"index": 0, "message": {"role": "assistant", "content": "Paris"}, "finish_reason": "stop"}],
     "usage": {"prompt_tokens": 1, "completion_tokens": 1, "total_tokens": 2},
 }
@@ -98,13 +98,13 @@ def _use_network(monkeypatch, provider, network):
             http_client = httpx.Client(transport=httpx.MockTransport(network.handler_for(gateway_url)))
             if gateway_url:
                 return ChatOpenAI(
-                    model="gpt-4o-mini",
+                    model="gpt-6-luna",
                     base_url=f"{gateway_url}/providers/openai",
                     api_key=main._GATEWAY_PLACEHOLDER_KEY,
                     max_retries=0,
                     http_client=http_client,
                 )
-            return ChatOpenAI(model="gpt-4o-mini", max_retries=0, http_client=http_client)
+            return ChatOpenAI(model="gpt-6-luna", max_retries=0, http_client=http_client)
 
         monkeypatch.setattr(main, "_openai_model", build)
     else:

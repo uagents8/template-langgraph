@@ -137,7 +137,7 @@ def _openai_model(gateway_url: str | None):
     it (its own base_url) without making a real network call via .invoke()."""
     from langchain_openai import ChatOpenAI  # imported here, not at the top: only the model path needs it
 
-    model_name = os.environ.get("MODEL_NAME", "gpt-4o-mini")
+    model_name = os.environ.get("MODEL_NAME", "gpt-6-luna")
     if gateway_url:
         # max_retries=0: a workspace without a model in Mind must fall through to the agent's
         # own key at once, not after the client's own retries.

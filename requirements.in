@@ -6,4 +6,4 @@ langgraph==1.2.24
 # gives real model answers with no code change. Imported lazily, so the no-key footprint is
 # unchanged.
 langchain-openai==1.8.5
-langchain-anthropic==1.7.13
+langchain-anthropic==1.9.1

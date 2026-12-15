@@ -42,7 +42,7 @@
       "label": "Model name",
       "required": false,
       "secret": false,
-      "help_text": "Optional override, e.g. gpt-4o-mini (OpenAI, default) or claude-haiku-5-5 (Anthropic, default)."
+      "help_text": "Optional override, e.g. gpt-6-luna (OpenAI, default) or claude-haiku-5-5 (Anthropic, default)."
     }
   ],
   "sample_request": {

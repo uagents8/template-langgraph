@@ -8,15 +8,15 @@ inside respond(), so an agent with no key never loads them and its footprint sta
   POST /chat  {"message": "..."} -> {"message", "reply", "mode"}
 
 Provider: set LLM_PROVIDER to "openai" (default) or "anthropic". Two ways to get a real model
-for that provider, checked in this order (AGENTGATEWAY_BASE_URL first - a platform-injected env
-var a directly-set key can never accidentally override):
-  "gateway" - the workspace connected this provider through Mind (Settings -> Mind -> "Route to
-              an AI model"). AGENTGATEWAY_BASE_URL is then set automatically; no key of any kind
-              is read from this agent in this mode - the platform's own gateway holds and
-              injects the real one.
-  "model"   - the matching OPENAI_API_KEY / ANTHROPIC_API_KEY was set directly on this agent,
-              no Mind connection involved.
-Both libraries ship in requirements.txt, so either way works with no code change. With neither
+for that provider, tried in this order on every message:
+  "gateway" - the workspace connected this provider in Mind (Mind -> AI Models). The platform
+              sets Mind's address on every agent (see _mind_url()), so this template always
+              tries Mind first; no key of any kind is read from this agent in this mode - Mind
+              holds the real one and adds it to the request.
+  "model"   - Mind has no model of this provider (or this workspace has no Mind), and the
+              matching OPENAI_API_KEY / ANTHROPIC_API_KEY is set directly on this agent.
+Both libraries ship in requirements.txt, so either way works with no code change, and a model
+connected in Mind later is picked up on the next message, without a redeploy. With neither
 configured, the template still starts and answers - see NO_KEY_MESSAGE below, a deliberately
 better first impression than refusing to boot. A failed model call (a wrong key, an unknown
 model name, a rate limit) is answered too, with mode "error" - see _invoke().
@@ -38,9 +38,10 @@ from pydantic import BaseModel, Field
 AGENT_NAME = "template-langgraph"
 
 NO_KEY_MESSAGE = (
-    "I can do simple arithmetic without a key. For anything else, add your API key: set "
-    "LLM_PROVIDER to \"openai\" or \"anthropic\" and the matching OPENAI_API_KEY or "
-    "ANTHROPIC_API_KEY under Environment Variables (Sensitive on), then redeploy."
+    "I can do simple arithmetic without a key. For anything else, connect a model in Mind "
+    '(AI Models, no redeploy needed) or add your own API key: set LLM_PROVIDER to "openai" or '
+    '"anthropic" and the matching OPENAI_API_KEY or ANTHROPIC_API_KEY under Environment '
+    "Variables (Sensitive on), then redeploy."
 )
 
 # The Anthropic model used when MODEL_NAME is unset. A retired model id fails every call, so keep
@@ -108,14 +109,27 @@ def calculate(state: State) -> dict:
 # --- respond: where the language model goes ----------------------------------
 
 
-# AGENTGATEWAY_BASE_URL - set by the platform, never by you, whenever this workspace has
-# connected this provider through Mind (Settings -> Mind -> "Route to an AI model").
-# "/providers/<provider>" is the fixed path that provider's own HTTPRoute listens on - same
-# convention for every workspace, not something you configure here. No API key of any kind is
-# sent from this agent in gateway mode: the platform's own gateway holds the real one and
-# injects it server-side, so `api_key` below is a required-but-unused placeholder for the
-# LangChain client's own constructor, never a credential.
+# Mind's address for model calls - set by the platform, never by you, on every agent of a
+# workspace. Set does NOT mean a model is connected there: a workspace that never connected one
+# (or has no Mind at all) has the address too, which is why _invoke() treats "Mind has no model"
+# as "try this agent's own key" rather than as an error. The first name is the current one;
+# the other two are older names the platform still sets, read so an agent keeps working whichever
+# one its deploy got.
+_MIND_URL_VARS = ("MIND_MODEL_BASE_URL", "AGENTGATEWAY_LLM_BASE_URL", "AGENTGATEWAY_BASE_URL")
+
+# "/providers/<provider>" is the fixed path each connected provider answers on - same for every
+# workspace, not something you configure here. No API key of any kind is sent from this agent
+# to Mind: Mind holds the real one and adds it server-side, so `api_key` below is a
+# required-but-unused placeholder for the LangChain client's own constructor, never a credential.
 _GATEWAY_PLACEHOLDER_KEY = "unused-gateway-injects-the-real-key"
+
+
+def _mind_url() -> str | None:
+    for name in _MIND_URL_VARS:
+        value = os.environ.get(name, "").strip()
+        if value:
+            return value.rstrip("/")
+    return None
 
 
 def _openai_model(gateway_url: str | None):
@@ -125,8 +139,13 @@ def _openai_model(gateway_url: str | None):
 
     model_name = os.environ.get("MODEL_NAME", "gpt-4o-mini")
     if gateway_url:
+        # max_retries=0: a workspace without a model in Mind must fall through to the agent's
+        # own key at once, not after the client's own retries.
         return ChatOpenAI(
-            model=model_name, base_url=f"{gateway_url}/providers/openai", api_key=_GATEWAY_PLACEHOLDER_KEY
+            model=model_name,
+            base_url=f"{gateway_url}/providers/openai",
+            api_key=_GATEWAY_PLACEHOLDER_KEY,
+            max_retries=0,
         )
     return ChatOpenAI(model=model_name)
 
@@ -142,61 +161,93 @@ def _anthropic_model(gateway_url: str | None):
             max_tokens=ANTHROPIC_MAX_TOKENS,
             base_url=f"{gateway_url}/providers/anthropic",
             api_key=_GATEWAY_PLACEHOLDER_KEY,
+            max_retries=0,
         )
     return ChatAnthropic(model=model_name, max_tokens=ANTHROPIC_MAX_TOKENS)
 
 
-def _invoke(model, message: str, gateway_url: str | None) -> dict:
+# The plain-text answers Mind itself gives when it has nothing for this provider: no route for
+# it ("route not found", 404) or a route left without a model ("no backends available"). A
+# provider's own errors - an unknown MODEL_NAME, a wrong key - always come back as JSON.
+_MIND_HAS_NO_MODEL_ANSWERS = {"route not found", "no backends available"}
+
+
+def _mind_has_no_model(exc: Exception) -> bool:
+    """True when a call to Mind never reached a model: Mind is not there (the address does not
+    resolve, refuses the connection or never answers it) or has no model of this provider
+    connected. A timeout counts as "never answered": Mind ends a model call that runs longer
+    than five minutes with an answer of its own, so the client's own ten-minute timeout only
+    fires when Mind did not answer at all."""
+    chain, todo = [], [exc]
+    while todo and len(chain) < 20:
+        error = todo.pop(0)
+        if error is None or any(error is seen for seen in chain):
+            continue
+        chain.append(error)
+        todo += [error.__cause__, error.__context__]
+    names = {cls.__name__ for error in chain for cls in type(error).__mro__}
+    if "APIConnectionError" in names:  # also its subclass APITimeoutError
+        return True
+    return any(
+        isinstance(getattr(error, "body", None), str) and error.body.strip().lower() in _MIND_HAS_NO_MODEL_ANSWERS
+        for error in chain
+    )
+
+
+def _invoke(model, message: str, mode: str) -> dict | None:
     """Calls the model. A provider failure - a wrong or expired key, an unknown MODEL_NAME, a rate
     limit, a timeout - is answered with mode "error" instead of raised: raised, it turned every
     non-arithmetic message into a bare 500. The exception itself goes to the agent's logs, never
-    into the reply (its text can name the request or part of the key)."""
+    into the reply (its text can name the request or part of the key).
+
+    For a call through Mind (mode "gateway"), returns None instead when Mind has no model of this
+    provider - the caller then tries the agent's own key."""
     try:
         reply = model.invoke(message)
     except Exception as exc:
+        if mode == "gateway" and _mind_has_no_model(exc):
+            logger.info("Mind has no model of this provider; trying this agent's own key")
+            return None
         logger.exception("model call failed")
         return {"reply": MODEL_ERROR_MESSAGE.format(error=type(exc).__name__), "mode": "error"}
     # .text, not .content: a model that thinks first answers with a list of blocks (a thinking
     # block, then the text); .text is only the text, for every provider.
-    return {"reply": str(reply.text), "mode": "gateway" if gateway_url else "model"}
+    return {"reply": str(reply.text), "mode": mode}
+
+
+def _respond_with(message: str, build_model, key_var: str, library: str) -> dict:
+    """Mind first, then this agent's own key, then NO_KEY_MESSAGE."""
+    try:
+        gateway_url = _mind_url()
+        if gateway_url:
+            answer = _invoke(build_model(gateway_url), message, "gateway")
+            if answer is not None:
+                return answer
+        if not os.environ.get(key_var):
+            return {"reply": NO_KEY_MESSAGE, "mode": "stub"}
+        return _invoke(build_model(None), message, "model")
+    except ImportError:
+        return {
+            "reply": f"{library} is not installed - add it back to requirements.txt to use a real model.",
+            "mode": "stub",
+        }
 
 
 def _respond_with_openai(message: str) -> dict:
-    gateway_url = os.environ.get("AGENTGATEWAY_BASE_URL")
-    key = os.environ.get("OPENAI_API_KEY")
-    if not gateway_url and not key:
-        return {"reply": NO_KEY_MESSAGE, "mode": "stub"}
-    try:
-        model = _openai_model(gateway_url)
-    except ImportError:
-        return {
-            "reply": "langchain-openai is not installed - add it back to requirements.txt to use a real model.",
-            "mode": "stub",
-        }
-    return _invoke(model, message, gateway_url)
+    return _respond_with(message, _openai_model, "OPENAI_API_KEY", "langchain-openai")
 
 
 def _respond_with_anthropic(message: str) -> dict:
-    gateway_url = os.environ.get("AGENTGATEWAY_BASE_URL")
-    key = os.environ.get("ANTHROPIC_API_KEY")
-    if not gateway_url and not key:
-        return {"reply": NO_KEY_MESSAGE, "mode": "stub"}
-    try:
-        model = _anthropic_model(gateway_url)
-    except ImportError:
-        return {
-            "reply": "langchain-anthropic is not installed - add it back to requirements.txt to use a real model.",
-            "mode": "stub",
-        }
-    return _invoke(model, message, gateway_url)
+    return _respond_with(message, _anthropic_model, "ANTHROPIC_API_KEY", "langchain-anthropic")
 
 
 def respond(state: State) -> dict:
     """Answer a message that is not arithmetic.
 
-    Reads LLM_PROVIDER ("openai", the default, or "anthropic") and the matching key. With no key
-    set this returns NO_KEY_MESSAGE (offline, deterministic) instead of refusing to answer - the
-    key is read from the environment, never from this file.
+    Reads LLM_PROVIDER ("openai", the default, or "anthropic"), tries a model of that provider
+    in Mind, then the matching key on this agent. With neither, this returns NO_KEY_MESSAGE
+    (deterministic) instead of refusing to answer - the key is read from the environment, never
+    from this file.
     """
     provider = os.environ.get("LLM_PROVIDER", "openai").strip().lower()
     if provider == "anthropic":

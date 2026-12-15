@@ -28,7 +28,7 @@ START --(anything else)--------------> respond   --> END
 | Route | What it does |
 |---|---|
 | `GET /` | A friendly status answer: `{"status": "ok", "agent": "template-langgraph"}`. |
-| `POST /chat` | Body `{"message": "what is 2+3*4?"}`. Answers `{"message", "reply", "mode"}`: `calculate` runs plain Python (`mode: "tool"`), `respond` is where a model goes (`mode: "model"` once a key is set, `mode: "stub"` otherwise). |
+| `POST /chat` | Body `{"message": "what is 2+3*4?"}`. Answers `{"message", "reply", "mode"}`: `calculate` runs plain Python (`mode: "tool"`), `respond` is where a model goes (`mode: "gateway"` with a model in Mind, `mode: "model"` with a key on the agent, `mode: "stub"` otherwise). |
 
 ```bash
 curl -X POST https://<your-agent>.uagents8.app/chat \
@@ -39,10 +39,11 @@ curl -X POST https://<your-agent>.uagents8.app/chat \
 ## Pick a provider - or don't
 
 It needs **no API key and no network** to start. Set `LLM_PROVIDER` to `openai` (the default)
-or `anthropic`, and the matching `OPENAI_API_KEY` / `ANTHROPIC_API_KEY` under
-**Environment Variables** (**Sensitive** on). With neither key set, `POST /chat` still answers -
-with a message that says exactly what to add - instead of refusing to start: a better first
-impression than a crash loop (see `uagents8.json`'s `env_vars`).
+or `anthropic`, then either connect that provider in **Mind** or set the matching
+`OPENAI_API_KEY` / `ANTHROPIC_API_KEY` under **Environment Variables** (**Sensitive** on) - see
+[Use a real model](#use-a-real-model). With neither, `POST /chat` still answers - with a message
+that says exactly what to add - instead of refusing to start: a better first impression than a
+crash loop (see `uagents8.json`'s `env_vars`).
 
 The place you change to make it your own is `respond()` in `main.py`.
 
@@ -94,27 +95,30 @@ machine.
 
 Both provider libraries (`langchain-openai`, `langchain-anthropic`) are already in
 `requirements.txt` - nothing to add. They are imported only when a model is actually called, so
-an agent with no key keeps its small footprint. Pick one:
+an agent with no key keeps its small footprint. On every message `respond()` tries, in this
+order:
 
-**Through Mind (no key to manage here at all).** In your uAgents8 workspace, go to
-**Mind -> Route to an AI model**, pick the same provider as `LLM_PROVIDER` and a model, and
-paste your key there once. The platform sets `AGENTGATEWAY_BASE_URL` on every agent in that
-workspace automatically; this template detects it and routes through the platform's own
-gateway, which holds and injects your key - this agent never sees or sends it. `respond()`
-answers with `mode: "gateway"`.
+1. **A model in Mind (no key to manage here at all).** In your uAgents8 workspace, go to
+   **Mind -> AI Models -> Route to an AI model**, pick the same provider as `LLM_PROVIDER` and a
+   model, and paste your key there once. The platform gives every agent Mind's address; this
+   template sends the message there, and Mind adds your key - this agent never sees or sends it.
+   `respond()` answers with `mode: "gateway"`. Connecting the model later works without a
+   redeploy: the next message uses it.
+2. **The key on this agent.** If Mind has no model of that provider (or your plan has no Mind),
+   the matching `OPENAI_API_KEY` / `ANTHROPIC_API_KEY` under **Environment Variables**,
+   **Sensitive** on, is used instead - set it, then redeploy (a changed variable is only picked up
+   on the next deploy). `respond()` answers with `mode: "model"`.
+3. **Neither:** the reply says what to add, with `mode: "stub"`.
 
-**Directly on this agent.** Set the matching `OPENAI_API_KEY` / `ANTHROPIC_API_KEY` under
-**Environment Variables**, **Sensitive** on, then redeploy - a changed variable is only picked
-up on the next deploy. `respond()` answers with `mode: "model"` - only if
-`AGENTGATEWAY_BASE_URL` isn't set, which always takes priority (see `main.py`).
+A model in Mind wins when both are there. If the model call fails - a wrong or expired key, an
+unknown `MODEL_NAME`, a rate limit - `POST /chat` still answers, with `mode: "error"` and a short
+reply naming the kind of error; the full error is in the agent's logs. Mind having no model of
+that provider is not such a failure: that is step 2.
 
-If the model call fails - a wrong or expired key, an unknown `MODEL_NAME`, a rate limit -
-`POST /chat` still answers, with `mode: "error"` and a short reply naming the kind of error; the
-full error is in the agent's logs.
-
-Neither real mode is exercised by the smoke tests (they cover the offline, no-key, no-gateway
-path only) - `tests/test_gateway_mode.py` covers the gateway wiring itself without a real
-network call, and `tests/test_model_errors.py` the failed-call answer.
+Neither real mode is exercised by the smoke tests (they cover the offline, no-key, no-Mind path
+only) - `tests/test_mind_fallback.py` checks the order above with the real model clients and a
+fake network, `tests/test_gateway_mode.py` the Mind wiring itself, and
+`tests/test_model_errors.py` the failed-call answer.
 
 ## About this repository
 

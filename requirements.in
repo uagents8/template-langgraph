@@ -1,7 +1,7 @@
 pip==26.3
 fastapi==0.165.0
 uvicorn==0.55.0
-langgraph==1.2.24
+langgraph==1.3.3
 # The model path (respond()): installed so a key set in the platform, or a Mind connection,
 # gives real model answers with no code change. Imported lazily, so the no-key footprint is
 # unchanged.

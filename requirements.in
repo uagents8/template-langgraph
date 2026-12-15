@@ -5,5 +5,5 @@ langgraph==1.2.24
 # The model path (respond()): installed so a key set in the platform, or a Mind connection,
 # gives real model answers with no code change. Imported lazily, so the no-key footprint is
 # unchanged.
-langchain-openai==1.8.5
+langchain-openai==1.8.9
 langchain-anthropic==1.7.13

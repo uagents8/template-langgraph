@@ -6,8 +6,8 @@ and answered with mode "error" - even with a perfectly good OPENAI_API_KEY on th
 
 These tests use the real OpenAI and Anthropic clients with a fake network (an httpx mock
 transport), so what is checked is the real error each client raises for each answer Mind can
-give: no such address, "route not found", "no backends available", a provider's own JSON error,
-a timeout. Only the network is fake.
+give: no such address, no answer to the connection, "route not found", "no backends available",
+a provider's own JSON error. Only the network is fake.
 """
 
 import httpx
@@ -58,13 +58,6 @@ def _mind_answers(httpx_module, status, *, text=None, body=None):
         if text is not None:
             return httpx_module.Response(status, text=text, headers={"content-type": "text/plain"})
         return httpx_module.Response(status, json=body)
-
-    return handler
-
-
-def _mind_times_out(httpx_module):
-    def handler(request):
-        raise httpx_module.ReadTimeout("timed out", request=request)
 
     return handler
 
@@ -220,19 +213,6 @@ def test_a_providers_own_error_through_mind_is_an_error_not_a_fallback(monkeypat
     assert body["mode"] == "error"
     assert body["reply"].startswith("The model call failed (")
     assert "NotFoundError)" in body["reply"]
-    assert network.calls == ["mind"]
-
-
-def test_a_timeout_through_mind_is_an_error_not_a_fallback(monkeypatch):
-    # Mind took the connection: the model is there, just slow. (A timeout while connecting is
-    # "no Mind": see the "no-answer" cases above.)
-    network = _Network(_mind_times_out(httpx), _mind_answers(httpx, 200, body=OPENAI_REPLY))
-    _use_network(monkeypatch, "openai", network)
-    monkeypatch.setenv("OPENAI_API_KEY", "sk-own-key")
-
-    body = _ask(monkeypatch, "openai")
-
-    assert body["mode"] == "error"
     assert network.calls == ["mind"]
 
 

@@ -175,21 +175,23 @@ _MIND_HAS_NO_MODEL_ANSWERS = {"route not found", "no backends available"}
 def _mind_has_no_model(exc: Exception) -> bool:
     """True when a call to Mind never reached a model: Mind is not there (the address does not
     resolve, refuses the connection or never answers it) or has no model of this provider
-    connected. A timeout after Mind took the connection is not one of these: the model is there,
-    and slow."""
-    chain = []
-    while exc is not None and len(chain) < 10:
-        chain.append(exc)
-        exc = exc.__cause__
+    connected. A timeout counts as "never answered": Mind ends a model call that runs longer
+    than five minutes with an answer of its own, so the client's own ten-minute timeout only
+    fires when Mind did not answer at all."""
+    chain, todo = [], [exc]
+    while todo and len(chain) < 20:
+        error = todo.pop(0)
+        if error is None or any(error is seen for seen in chain):
+            continue
+        chain.append(error)
+        todo += [error.__cause__, error.__context__]
     names = {cls.__name__ for error in chain for cls in type(error).__mro__}
-    if "ConnectTimeout" in names:
+    if "APIConnectionError" in names:  # also its subclass APITimeoutError
         return True
-    if "APITimeoutError" in names:
-        return False
-    if "APIConnectionError" in names:
-        return True
-    body = getattr(chain[0], "body", None)
-    return isinstance(body, str) and body.strip().lower() in _MIND_HAS_NO_MODEL_ANSWERS
+    return any(
+        isinstance(getattr(error, "body", None), str) and error.body.strip().lower() in _MIND_HAS_NO_MODEL_ANSWERS
+        for error in chain
+    )
 
 
 def _invoke(model, message: str, mode: str) -> dict | None:

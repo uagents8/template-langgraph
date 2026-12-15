@@ -1,5 +1,5 @@
-"""AGENTGATEWAY_BASE_URL (the Mind/Model Router connection) points the real LangChain chat
-client at the platform's own gateway instead of the provider's default base URL - checked here
+"""Mind's address (main._mind_url(), see tests/test_mind_fallback.py for when it is used) points
+the real LangChain chat client at Mind instead of the provider's default base URL - checked here
 at the construction layer (_openai_model/_anthropic_model), the same split _respond_with_openai/
 _respond_with_anthropic use so a test can inspect the client without making a real network call
 (ChatOpenAI/ChatAnthropic don't connect until invoke()).

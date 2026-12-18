@@ -8,6 +8,11 @@ These tests use the real OpenAI and Anthropic clients with a fake network (an ht
 transport), so what is checked is the real error each client raises for each answer Mind can
 give: no such address, no answer to the connection, "route not found", "no backends available",
 a provider's own JSON error. Only the network is fake.
+
+The gateway (agentgateway) normalizes every provider's response to the OpenAI ``choices`` shape,
+so the Anthropic gateway path uses ChatOpenAI (httpx) while the direct-key path uses
+ChatAnthropic (httpx2) (#3666).  The parametrization carries separate httpx modules and reply
+fixtures for each side.
 """
 
 import httpx
@@ -110,16 +115,16 @@ def _use_network(monkeypatch, provider, network):
     else:
 
         def build(gateway_url):
-            http_client = httpx2.Client(transport=httpx2.MockTransport(network.handler_for(gateway_url)))
             if gateway_url:
-                return ChatAnthropic(
+                http_client = httpx.Client(transport=httpx.MockTransport(network.handler_for(gateway_url)))
+                return ChatOpenAI(
                     model="claude-haiku-5-5",
-                    max_tokens=main.ANTHROPIC_MAX_TOKENS,
                     base_url=f"{gateway_url}/providers/anthropic",
                     api_key=main._GATEWAY_PLACEHOLDER_KEY,
                     max_retries=0,
                     http_client=http_client,
                 )
+            http_client = httpx2.Client(transport=httpx2.MockTransport(network.handler_for(gateway_url)))
             return ChatAnthropic(
                 model="claude-haiku-5-5", max_tokens=main.ANTHROPIC_MAX_TOKENS, max_retries=0, http_client=http_client
             )
@@ -128,8 +133,8 @@ def _use_network(monkeypatch, provider, network):
 
 
 PROVIDERS = [
-    pytest.param("openai", "OPENAI_API_KEY", httpx, OPENAI_REPLY, id="openai"),
-    pytest.param("anthropic", "ANTHROPIC_API_KEY", httpx2, ANTHROPIC_REPLY, id="anthropic"),
+    pytest.param("openai", "OPENAI_API_KEY", httpx, httpx, OPENAI_REPLY, OPENAI_REPLY, id="openai"),
+    pytest.param("anthropic", "ANTHROPIC_API_KEY", httpx, httpx2, OPENAI_REPLY, ANTHROPIC_REPLY, id="anthropic"),
 ]
 
 
@@ -140,18 +145,20 @@ def _ask(monkeypatch, provider, *, mind_url=MIND_URL, mind_var="AGENTGATEWAY_BAS
     return client.post("/chat", json={"message": "What is the capital of France?"}).json()
 
 
-@pytest.mark.parametrize(("provider", "key_var", "httpx_module", "reply"), PROVIDERS)
+@pytest.mark.parametrize(
+    ("provider", "key_var", "gateway_httpx", "direct_httpx", "gateway_reply", "direct_reply"), PROVIDERS
+)
 @pytest.mark.parametrize("answer", ["no-mind", "no-answer", "route-not-found", "no-backends"])
 def test_without_a_model_in_mind_the_agents_own_key_answers(
-    monkeypatch, provider, key_var, httpx_module, reply, answer
+    monkeypatch, provider, key_var, gateway_httpx, direct_httpx, gateway_reply, direct_reply, answer
 ):
     mind_handler = {
-        "no-mind": _mind_not_there(httpx_module),
-        "no-answer": _mind_never_answers_the_connection(httpx_module),
-        "route-not-found": _mind_answers(httpx_module, 404, text="route not found"),
-        "no-backends": _mind_answers(httpx_module, 500, text="no backends available"),
+        "no-mind": _mind_not_there(gateway_httpx),
+        "no-answer": _mind_never_answers_the_connection(gateway_httpx),
+        "route-not-found": _mind_answers(gateway_httpx, 404, text="route not found"),
+        "no-backends": _mind_answers(gateway_httpx, 500, text="no backends available"),
     }[answer]
-    network = _Network(mind_handler, _mind_answers(httpx_module, 200, body=reply))
+    network = _Network(mind_handler, _mind_answers(direct_httpx, 200, body=direct_reply))
     _use_network(monkeypatch, provider, network)
     monkeypatch.setenv(key_var, "sk-own-key")
 
@@ -162,18 +169,20 @@ def test_without_a_model_in_mind_the_agents_own_key_answers(
     assert network.calls == ["mind", "direct"]
 
 
-@pytest.mark.parametrize(("provider", "key_var", "httpx_module", "reply"), PROVIDERS)
+@pytest.mark.parametrize(
+    ("provider", "key_var", "gateway_httpx", "direct_httpx", "gateway_reply", "direct_reply"), PROVIDERS
+)
 @pytest.mark.parametrize("answer", ["no-mind", "no-answer", "route-not-found", "no-backends"])
 def test_without_a_model_in_mind_or_a_key_the_add_a_key_reply_comes_back(
-    monkeypatch, provider, key_var, httpx_module, reply, answer
+    monkeypatch, provider, key_var, gateway_httpx, direct_httpx, gateway_reply, direct_reply, answer
 ):
     mind_handler = {
-        "no-mind": _mind_not_there(httpx_module),
-        "no-answer": _mind_never_answers_the_connection(httpx_module),
-        "route-not-found": _mind_answers(httpx_module, 404, text="route not found"),
-        "no-backends": _mind_answers(httpx_module, 500, text="no backends available"),
+        "no-mind": _mind_not_there(gateway_httpx),
+        "no-answer": _mind_never_answers_the_connection(gateway_httpx),
+        "route-not-found": _mind_answers(gateway_httpx, 404, text="route not found"),
+        "no-backends": _mind_answers(gateway_httpx, 500, text="no backends available"),
     }[answer]
-    network = _Network(mind_handler, _mind_answers(httpx_module, 200, body=reply))
+    network = _Network(mind_handler, _mind_answers(direct_httpx, 200, body=direct_reply))
     _use_network(monkeypatch, provider, network)
 
     body = _ask(monkeypatch, provider)
@@ -186,9 +195,16 @@ def test_without_a_model_in_mind_or_a_key_the_add_a_key_reply_comes_back(
     assert network.calls == ["mind"]
 
 
-@pytest.mark.parametrize(("provider", "key_var", "httpx_module", "reply"), PROVIDERS)
-def test_a_model_in_mind_answers_even_with_an_own_key_set(monkeypatch, provider, key_var, httpx_module, reply):
-    network = _Network(_mind_answers(httpx_module, 200, body=reply), _mind_answers(httpx_module, 200, body=reply))
+@pytest.mark.parametrize(
+    ("provider", "key_var", "gateway_httpx", "direct_httpx", "gateway_reply", "direct_reply"), PROVIDERS
+)
+def test_a_model_in_mind_answers_even_with_an_own_key_set(
+    monkeypatch, provider, key_var, gateway_httpx, direct_httpx, gateway_reply, direct_reply
+):
+    network = _Network(
+        _mind_answers(gateway_httpx, 200, body=gateway_reply),
+        _mind_answers(direct_httpx, 200, body=direct_reply),
+    )
     _use_network(monkeypatch, provider, network)
     monkeypatch.setenv(key_var, "sk-own-key")
 

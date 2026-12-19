@@ -9,9 +9,9 @@ transport), so what is checked is the real error each client raises for each ans
 give: no such address, no answer to the connection, "route not found", "no backends available",
 a provider's own JSON error. Only the network is fake.
 
-The gateway (agentgateway) normalizes every provider's response to the OpenAI ``choices`` shape,
+Mind converts every provider's response to the OpenAI ``choices`` shape,
 so the Anthropic gateway path uses ChatOpenAI (httpx) while the direct-key path uses
-ChatAnthropic (httpx2) (#3666).  The parametrization carries separate httpx modules and reply
+ChatAnthropic (httpx2). The parametrization carries separate httpx modules and reply
 fixtures for each side.
 """
 

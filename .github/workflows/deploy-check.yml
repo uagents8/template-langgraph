@@ -1,9 +1,8 @@
 name: Platform deploy check
 
-# Weekly quality gate: deploys this exact template to the uAgents8 platform's own e2e sandbox
+# Weekly quality gate: deploys this exact template to the uAgents8 platform with a test account,
 # from a Code Archive, calls POST /chat, then deletes the agent - see scripts/deploy_check.py
-# for the two secrets this needs and the "dry-run once by hand before trusting the schedule"
-# note.
+# for the two secrets this needs.
 
 on:
   schedule:

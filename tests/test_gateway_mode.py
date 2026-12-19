@@ -8,15 +8,15 @@ langchain-openai/langchain-anthropic ship in requirements.txt (what the platform
 key or a Mind connection gives real model answers with no code change - see README.md's "Use a
 real model".
 
-The gateway (agentgateway) normalizes every provider's response to the OpenAI ``choices`` shape,
-so the Anthropic gateway path uses ChatOpenAI, not ChatAnthropic (#3666)."""
+Mind converts every provider's response to the OpenAI ``choices`` shape,
+so the Anthropic gateway path uses ChatOpenAI, not ChatAnthropic."""
 
 from langchain_anthropic import ChatAnthropic
 from langchain_openai import ChatOpenAI
 
 from main import _anthropic_model, _openai_model
 
-GATEWAY_BASE_URL = "http://workspace-gateway.uagents-mcp-abc.svc.cluster.local:8080"
+GATEWAY_BASE_URL = "http://mind.example.internal:8080"
 
 
 def test_openai_model_points_at_the_gateway_when_a_base_url_is_given():

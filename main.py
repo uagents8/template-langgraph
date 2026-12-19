@@ -153,13 +153,10 @@ def _openai_model(gateway_url: str | None):
 def _anthropic_model(gateway_url: str | None):
     """Same split as _openai_model, for ChatAnthropic.
 
-    Through Mind the gateway normalizes every provider's response to the OpenAI ``choices`` shape
-    (agentgateway v1.8's "Completions" route type, confirmed live 2026-12-03 in
-    ``build_llm_backend_spec``'s docstring).  ``ChatAnthropic`` expects Anthropic's own response
-    format, so calling it through Mind breaks deserialization.  The gateway path therefore uses
-    ``ChatOpenAI`` — model name in the request body is ignored anyway (pinned in the backend
-    spec) and the response is already OpenAI-shaped.  The direct-key path still uses
-    ``ChatAnthropic`` against the real Anthropic API (#3666)."""
+    Mind answers in the OpenAI ``choices`` format for every provider, Anthropic included.
+    ``ChatAnthropic`` expects Anthropic's own response format and can't read that answer, so the
+    Mind path uses ``ChatOpenAI``. Mind uses the model connected there, whatever model name the
+    request carries. The direct-key path uses ``ChatAnthropic`` against the Anthropic API."""
     model_name = os.environ.get("MODEL_NAME", DEFAULT_ANTHROPIC_MODEL)
     if gateway_url:
         from langchain_openai import ChatOpenAI
